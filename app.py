@@ -48,13 +48,63 @@ def get_db():
         conn.row_factory = sqlite3.Row
         return conn
 
+def _hash_pin(pin: str) -> str:
+    """SHA-256 hash of a PIN string for safe storage."""
+    return hashlib.sha256(pin.encode()).hexdigest()
+
+def _verify_pin(provided_pin: str) -> dict:
+    """
+    Check the provided PIN against:
+    1. staff_accounts table (per-staff hashed PINs)
+    2. Legacy HOSPITAL_STAFF_PIN environment variable (fallback)
+    Returns dict with 'valid', 'name', 'role' keys.
+    """
+    if not provided_pin:
+        return {"valid": False, "name": None, "role": None}
+
+    # Check staff_accounts table first
+    try:
+        pin_hash = _hash_pin(provided_pin)
+        with get_db() as conn:
+            cur = conn.cursor()
+            sql = ("SELECT name, role FROM staff_accounts WHERE pin_hash = %s AND active = 1 LIMIT 1"
+                   if DATABASE_URL else
+                   "SELECT name, role FROM staff_accounts WHERE pin_hash = ? AND active = 1 LIMIT 1")
+            cur.execute(sql, (pin_hash,))
+            row = cur.fetchone()
+            cur.close()
+        if row:
+            return {"valid": True, "name": row["name"], "role": row["role"]}
+    except Exception:
+        pass  # DB not ready yet — fall through to env PIN
+
+    # Fallback: legacy single env PIN
+    if provided_pin == STAFF_PIN:
+        return {"valid": True, "name": "Staff", "role": "ADMIN"}
+
+    return {"valid": False, "name": None, "role": None}
+
 def require_staff_pin(f):
-    """Decorator to block unauthorized users from accessing admin/clinical write routes without the Staff PIN."""
+    """Decorator: blocks unauthorized access to staff-only routes."""
     @wraps(f)
     def decorated_function(*args, **kwargs):
         provided_pin = request.headers.get("X-Staff-PIN") or (request.json or {}).get("staff_pin")
-        if provided_pin != STAFF_PIN:
+        result = _verify_pin(provided_pin)
+        if not result["valid"]:
             return jsonify({"status": "UNAUTHORIZED", "error": "Invalid or missing Hospital Staff PIN."}), 403
+        return f(*args, **kwargs)
+    return decorated_function
+
+def require_admin_pin(f):
+    """Decorator: requires ADMIN-role staff PIN (for staff management routes)."""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        provided_pin = request.headers.get("X-Staff-PIN") or (request.json or {}).get("staff_pin") or (request.json or {}).get("admin_pin")
+        result = _verify_pin(provided_pin)
+        if not result["valid"]:
+            return jsonify({"status": "UNAUTHORIZED", "error": "Invalid or missing Staff PIN."}), 403
+        if result["role"] not in ("ADMIN", "Staff"):  # env fallback gets role Staff = admin
+            return jsonify({"status": "FORBIDDEN", "error": "Admin PIN required for this action."}), 403
         return f(*args, **kwargs)
     return decorated_function
 
@@ -102,6 +152,16 @@ def init_db():
                 timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS staff_accounts (
+                id SERIAL PRIMARY KEY,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL,
+                pin_hash TEXT NOT NULL,
+                active INTEGER DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
     else:
         # SQLite Schema
         conn.execute("PRAGMA journal_mode=WAL;")
@@ -140,6 +200,16 @@ def init_db():
                 file_size_kb REAL NOT NULL,
                 sha256_hash TEXT NOT NULL,
                 timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS staff_accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL,
+                pin_hash TEXT NOT NULL,
+                active INTEGER DEFAULT 1,
+                created_at DATETIME DEFAULT CURRENT_TIMESTAMP
             )
         """)
     
@@ -216,6 +286,132 @@ scheduler.start()
 @app.route("/")
 def index():
     return render_template("index.html")
+
+@app.route("/staff")
+def staff_page():
+    return render_template("staff.html")
+
+# --- Staff Account Management API ---
+
+@app.route("/api/v1/staff/verify-pin", methods=["POST"])
+def verify_pin_api():
+    """Verify a PIN and return the staff member's name and role. Used by frontend login."""
+    data = request.json or {}
+    pin = data.get("pin", "")
+    result = _verify_pin(pin)
+    if result["valid"]:
+        return jsonify({"status": "OK", "name": result["name"], "role": result["role"]})
+    return jsonify({"status": "INVALID", "error": "Incorrect PIN."}), 401
+
+@app.route("/api/v1/staff/list", methods=["GET"])
+def staff_list():
+    """List all staff accounts. Requires a valid staff PIN in the header."""
+    pin = request.headers.get("X-Staff-PIN", "")
+    if not _verify_pin(pin)["valid"]:
+        return jsonify({"status": "UNAUTHORIZED"}), 403
+    with get_db() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT id, name, role, active, created_at FROM staff_accounts ORDER BY id ASC")
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close()
+    return jsonify(rows)
+
+@app.route("/api/v1/staff/add", methods=["POST"])
+def staff_add():
+    """Add a new staff account. Requires ADMIN PIN."""
+    data = request.json or {}
+    admin_pin = request.headers.get("X-Staff-PIN") or data.get("admin_pin", "")
+    auth = _verify_pin(admin_pin)
+    if not auth["valid"]:
+        return jsonify({"status": "UNAUTHORIZED", "error": "Invalid admin PIN."}), 403
+
+    name = data.get("name", "").strip()
+    role = data.get("role", "RECEPTIONIST").strip().upper()
+    new_pin = data.get("pin", "").strip()
+
+    if not name or not new_pin:
+        return jsonify({"status": "ERROR", "error": "Name and PIN are required."}), 400
+    if len(new_pin) < 4:
+        return jsonify({"status": "ERROR", "error": "PIN must be at least 4 characters."}), 400
+    if role not in ("ADMIN", "RECEPTIONIST", "CASHIER", "NURSE", "DOCTOR", "PHARMACIST"):
+        return jsonify({"status": "ERROR", "error": f"Invalid role: {role}"}), 400
+
+    pin_hash = _hash_pin(new_pin)
+    with get_db() as conn:
+        cur = conn.cursor()
+        # Check PIN not already used
+        sql_dup = ("SELECT id FROM staff_accounts WHERE pin_hash = %s LIMIT 1" if DATABASE_URL
+                   else "SELECT id FROM staff_accounts WHERE pin_hash = ? LIMIT 1")
+        cur.execute(sql_dup, (pin_hash,))
+        if cur.fetchone():
+            cur.close()
+            return jsonify({"status": "ERROR", "error": "This PIN is already in use by another staff member."}), 409
+
+        sql_insert = ("INSERT INTO staff_accounts (name, role, pin_hash) VALUES (%s, %s, %s)" if DATABASE_URL
+                      else "INSERT INTO staff_accounts (name, role, pin_hash) VALUES (?, ?, ?)")
+        cur.execute(sql_insert, (name, role, pin_hash))
+        conn.commit()
+        cur.close()
+
+    return jsonify({"status": "CREATED", "name": name, "role": role})
+
+@app.route("/api/v1/staff/change-pin", methods=["POST"])
+def staff_change_pin():
+    """Change own PIN. Requires current PIN to authenticate."""
+    data = request.json or {}
+    current_pin = request.headers.get("X-Staff-PIN") or data.get("current_pin", "")
+    new_pin = data.get("new_pin", "").strip()
+    auth = _verify_pin(current_pin)
+
+    if not auth["valid"]:
+        return jsonify({"status": "UNAUTHORIZED", "error": "Current PIN is incorrect."}), 403
+    if len(new_pin) < 4:
+        return jsonify({"status": "ERROR", "error": "New PIN must be at least 4 characters."}), 400
+    if new_pin == current_pin:
+        return jsonify({"status": "ERROR", "error": "New PIN must be different from current PIN."}), 400
+
+    new_hash = _hash_pin(new_pin)
+    old_hash = _hash_pin(current_pin)
+
+    with get_db() as conn:
+        cur = conn.cursor()
+        # Check new PIN not already taken
+        sql_dup = ("SELECT id FROM staff_accounts WHERE pin_hash = %s LIMIT 1" if DATABASE_URL
+                   else "SELECT id FROM staff_accounts WHERE pin_hash = ? LIMIT 1")
+        cur.execute(sql_dup, (new_hash,))
+        if cur.fetchone():
+            cur.close()
+            return jsonify({"status": "ERROR", "error": "This PIN is already in use by another staff member."}), 409
+
+        sql_upd = ("UPDATE staff_accounts SET pin_hash = %s WHERE pin_hash = %s" if DATABASE_URL
+                   else "UPDATE staff_accounts SET pin_hash = ? WHERE pin_hash = ?")
+        cur.execute(sql_upd, (new_hash, old_hash))
+        conn.commit()
+        cur.close()
+
+    return jsonify({"status": "UPDATED", "message": "PIN changed successfully."})
+
+@app.route("/api/v1/staff/deactivate", methods=["POST"])
+def staff_deactivate():
+    """Deactivate a staff account. Requires ADMIN PIN."""
+    data = request.json or {}
+    admin_pin = request.headers.get("X-Staff-PIN") or data.get("admin_pin", "")
+    auth = _verify_pin(admin_pin)
+    if not auth["valid"] or auth["role"] not in ("ADMIN", "Staff"):
+        return jsonify({"status": "FORBIDDEN", "error": "Admin PIN required."}), 403
+
+    staff_id = data.get("staff_id")
+    if not staff_id:
+        return jsonify({"status": "ERROR", "error": "staff_id required."}), 400
+
+    with get_db() as conn:
+        cur = conn.cursor()
+        sql = ("UPDATE staff_accounts SET active = 0 WHERE id = %s" if DATABASE_URL
+               else "UPDATE staff_accounts SET active = 0 WHERE id = ?")
+        cur.execute(sql, (staff_id,))
+        conn.commit()
+        cur.close()
+    return jsonify({"status": "DEACTIVATED"})
 
 @app.route("/api/v1/checkin", methods=["POST"])
 @require_valid_license

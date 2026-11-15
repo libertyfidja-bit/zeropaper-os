@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZeroPaper OS — Staff PIN Management</title>
+  <style>
+    :root{--bg:#090d16;--card:#131c31;--border:#223254;--accent:#10b981;--blue:#3b82f6;--purple:#8b5cf6;--text:#f8fafc;--muted:#94a3b8;--warn:#f59e0b;--danger:#ef4444;}
+    *{box-sizing:border-box;margin:0;padding:0;font-family:system-ui,-apple-system,sans-serif;}
+    body{background:var(--bg);color:var(--text);min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;}
+    /* Login gate */
+    .login-card{background:var(--card);border:2px solid var(--border);border-radius:20px;padding:40px;width:100%;max-width:420px;text-align:center;}
+    .login-card h1{font-size:24px;margin-bottom:8px;}
+    .login-card p{color:var(--muted);font-size:14px;margin-bottom:28px;}
+    .pin-dots{display:flex;gap:12px;justify-content:center;margin-bottom:24px;}
+    .pin-dot{width:16px;height:16px;border-radius:50%;border:2px solid var(--border);background:transparent;transition:all 0.15s;}
+    .pin-dot.filled{background:var(--accent);border-color:var(--accent);}
+    .numpad{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px;}
+    .num-btn{background:var(--border);color:var(--text);border:none;padding:18px;border-radius:10px;font-size:22px;font-weight:700;cursor:pointer;transition:all 0.15s;}
+    .num-btn:hover{background:var(--blue);color:white;}
+    .num-btn:active{transform:scale(0.95);}
+    .num-btn.del{background:transparent;border:1px solid var(--border);font-size:16px;color:var(--muted);}
+    .num-btn.enter{background:var(--accent);color:#052e16;font-size:14px;font-weight:800;}
+    /* Main management UI */
+    .mgmt-wrap{width:100%;max-width:900px;display:none;}
+    .top-bar{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:16px;margin-bottom:24px;flex-wrap:wrap;gap:12px;}
+    .staff-badge{background:rgba(16,185,129,0.15);border:1px solid var(--accent);border-radius:8px;padding:8px 14px;font-size:14px;font-weight:700;color:#6ee7b7;}
+    .tabs{display:flex;gap:8px;margin-bottom:20px;}
+    .tab{background:var(--card);color:var(--muted);border:1px solid var(--border);padding:9px 18px;border-radius:8px;font-size:13px;font-weight:600;cursor:pointer;}
+    .tab.active{background:var(--blue);color:white;border-color:var(--blue);}
+    .pane{display:none;}
+    .pane.active{display:block;}
+    .panel{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:24px;margin-bottom:20px;}
+    h3{font-size:16px;color:#e2e8f0;margin-bottom:16px;}
+    label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px;margin-top:12px;}
+    input,select{width:100%;padding:11px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:white;font-size:14px;}
+    input[type=password]{letter-spacing:4px;font-size:18px;}
+    .btn{background:var(--accent);color:#052e16;border:none;padding:12px 20px;border-radius:8px;font-weight:800;cursor:pointer;font-size:14px;}
+    .btn:hover{opacity:0.88;}
+    .btn-blue{background:var(--blue);color:white;}
+    .btn-danger{background:rgba(239,68,68,0.15);color:#fca5a5;border:1px solid var(--danger);}
+    .btn-danger:hover{background:var(--danger);color:white;}
+    .btn-sm{padding:6px 12px;font-size:12px;}
+    /* Staff table */
+    table{width:100%;border-collapse:collapse;font-size:14px;}
+    th,td{text-align:left;padding:11px 10px;border-bottom:1px solid var(--border);}
+    th{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:0.5px;}
+    .role-badge{padding:3px 8px;border-radius:4px;font-size:11px;font-weight:800;}
+    .role-ADMIN{background:rgba(139,92,246,0.2);color:#c4b5fd;}
+    .role-RECEPTIONIST{background:rgba(59,130,246,0.2);color:#93c5fd;}
+    .role-CASHIER{background:rgba(245,158,11,0.2);color:#fcd34d;}
+    .role-NURSE{background:rgba(16,185,129,0.2);color:#6ee7b7;}
+    .role-DOCTOR{background:rgba(239,68,68,0.2);color:#fca5a5;}
+    .role-PHARMACIST{background:rgba(20,184,166,0.2);color:#5eead4;}
+    .active-dot{width:8px;height:8px;border-radius:50%;background:var(--accent);display:inline-block;}
+    .inactive-dot{width:8px;height:8px;border-radius:50%;background:var(--muted);display:inline-block;}
+    #feedback{display:none;padding:10px 14px;border-radius:8px;font-weight:600;font-size:13px;margin-bottom:14px;}
+    .pin-strength{font-size:12px;margin-top:4px;height:16px;}
+    .pin-strength.weak{color:var(--danger);}
+    .pin-strength.ok{color:var(--warn);}
+    .pin-strength.strong{color:var(--accent);}
+    .info-box{background:rgba(59,130,246,0.08);border:1px solid var(--blue);border-radius:8px;padding:12px 16px;font-size:13px;color:#93c5fd;margin-bottom:16px;}
+  </style>
+</head>
+<body>
+
+<!-- ===== LOGIN GATE ===== -->
+<div class="login-card" id="loginCard">
+  <div style="font-size:48px;margin-bottom:12px;">🔐</div>
+  <h1>Staff PIN Login</h1>
+  <p>Enter your Staff PIN to access staff management.<br>First time? Use the master PIN from your environment settings.</p>
+  <div class="pin-dots" id="pinDots">
+    <div class="pin-dot" id="dot0"></div>
+    <div class="pin-dot" id="dot1"></div>
+    <div class="pin-dot" id="dot2"></div>
+    <div class="pin-dot" id="dot3"></div>
+    <div class="pin-dot" id="dot4"></div>
+    <div class="pin-dot" id="dot5"></div>
+  </div>
+  <div class="numpad">
+    <button class="num-btn" onclick="numPress('1')">1</button>
+    <button class="num-btn" onclick="numPress('2')">2</button>
+    <button class="num-btn" onclick="numPress('3')">3</button>
+    <button class="num-btn" onclick="numPress('4')">4</button>
+    <button class="num-btn" onclick="numPress('5')">5</button>
+    <button class="num-btn" onclick="numPress('6')">6</button>
+    <button class="num-btn" onclick="numPress('7')">7</button>
+    <button class="num-btn" onclick="numPress('8')">8</button>
+    <button class="num-btn" onclick="numPress('9')">9</button>
+    <button class="num-btn del" onclick="numDel()">⌫ Del</button>
+    <button class="num-btn" onclick="numPress('0')">0</button>
+    <button class="num-btn enter" onclick="submitLogin()">Enter ↵</button>
+  </div>
+  <div id="loginError" style="color:#fca5a5;font-size:13px;min-height:18px;"></div>
+</div>
+
+<!-- ===== MANAGEMENT UI ===== -->
+<div class="mgmt-wrap" id="mgmtWrap">
+  <div class="top-bar">
+    <div>
+      <h1 style="font-size:20px;">👥 ZeroPaper Staff Management</h1>
+      <p style="color:var(--muted);font-size:13px;">PIN administration & access control</p>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+      <div class="staff-badge" id="loggedInBadge">👤 Staff</div>
+      <a href="/" style="background:var(--border);color:white;padding:8px 14px;border-radius:8px;text-decoration:none;font-size:13px;font-weight:600;">← Reception</a>
+      <button class="btn btn-danger btn-sm" onclick="logout()">Log Out</button>
+    </div>
+  </div>
+
+  <div id="feedback"></div>
+
+  <div class="tabs">
+    <button class="tab active" onclick="switchTab('team',this)">👥 Team</button>
+    <button class="tab" onclick="switchTab('add',this)" id="addTabBtn">➕ Add Staff</button>
+    <button class="tab" onclick="switchTab('change',this)">🔑 Change My PIN</button>
+  </div>
+
+  <!-- TEAM TAB -->
+  <div id="pane-team" class="pane active">
+    <div class="panel">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px;">
+        <h3 style="margin:0;">Active Staff Accounts</h3>
+        <span id="staffCount" style="color:var(--muted);font-size:13px;"></span>
+      </div>
+      <div class="info-box">
+        💡 The master environment PIN (<code>HOSPITAL_STAFF_PIN</code>) always works as a fallback admin PIN even if no staff accounts are set up.
+      </div>
+      <table>
+        <thead>
+          <tr><th>#</th><th>Name</th><th>Role</th><th>Status</th><th>Created</th><th>Action</th></tr>
+        </thead>
+        <tbody id="staffTable">
+          <tr><td colspan="6" style="color:var(--muted);text-align:center;padding:20px;">Loading staff accounts...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- ADD STAFF TAB -->
+  <div id="pane-add" class="pane">
+    <div class="panel" style="max-width:500px;">
+      <h3>➕ Add New Staff Member</h3>
+      <div class="info-box" id="addAdminNote" style="display:none;">
+        ⚠️ Only ADMIN role staff can add new accounts. Log in with an ADMIN PIN.
+      </div>
+      <label>Full Name</label>
+      <input type="text" id="newName" placeholder="e.g. Dr. Amina Uwase" />
+      <label>Role</label>
+      <select id="newRole">
+        <option value="RECEPTIONIST">🖥️ Receptionist</option>
+        <option value="CASHIER">💵 Cashier</option>
+        <option value="NURSE">👩‍⚕️ Nurse</option>
+        <option value="DOCTOR">🩺 Doctor</option>
+        <option value="PHARMACIST">💊 Pharmacist</option>
+        <option value="ADMIN">🔐 Admin</option>
+      </select>
+      <label>Assign PIN (min 4 characters)</label>
+      <input type="password" id="newPin" placeholder="••••••" oninput="checkPinStrength(this.value,'newPinStrength')" />
+      <div class="pin-strength" id="newPinStrength"></div>
+      <label>Confirm PIN</label>
+      <input type="password" id="newPinConfirm" placeholder="••••••" />
+      <br/><br/>
+      <button class="btn" onclick="addStaff()">Create Staff Account</button>
+    </div>
+  </div>
+
+  <!-- CHANGE PIN TAB -->
+  <div id="pane-change" class="pane">
+    <div class="panel" style="max-width:500px;">
+      <h3>🔑 Change My PIN</h3>
+      <p style="color:var(--muted);font-size:13px;margin-bottom:16px;">You are logged in as: <strong id="myNameLabel" style="color:var(--text);">—</strong></p>
+      <label>Current PIN</label>
+      <input type="password" id="curPin" placeholder="••••••" />
+      <label>New PIN (min 4 characters)</label>
+      <input type="password" id="chgPin" placeholder="••••••" oninput="checkPinStrength(this.value,'chgPinStrength')" />
+      <div class="pin-strength" id="chgPinStrength"></div>
+      <label>Confirm New PIN</label>
+      <input type="password" id="chgPinConfirm" placeholder="••••••" />
+      <br/><br/>
+      <button class="btn btn-blue" onclick="changePin()">Update PIN</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let enteredPin = '';
+  let sessionPin = '';
+  let sessionName = '';
+  let sessionRole = '';
+
+  // ---- Numpad ----
+  function numPress(d) {
+    if (enteredPin.length >= 12) return;
+    enteredPin += d;
+    updateDots();
+  }
+  function numDel() {
+    enteredPin = enteredPin.slice(0,-1);
+    updateDots();
+    document.getElementById('loginError').innerText = '';
+  }
+  function updateDots() {
+    for (let i=0;i<6;i++) {
+      document.getElementById('dot'+i).classList.toggle('filled', i < enteredPin.length);
+    }
+  }
+  // Also allow keyboard entry
+  document.addEventListener('keydown', e => {
+    if (document.getElementById('loginCard').style.display === 'none') return;
+    if (e.key >= '0' && e.key <= '9') numPress(e.key);
+    else if (e.key === 'Backspace') numDel();
+    else if (e.key === 'Enter') submitLogin();
+  });
+
+  async function submitLogin() {
+    if (!enteredPin) return;
+    try {
+      const res = await fetch('/api/v1/staff/verify-pin', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({pin: enteredPin})
+      });
+      const data = await res.json();
+      if (data.status === 'OK') {
+        sessionPin = enteredPin;
+        sessionName = data.name;
+        sessionRole = data.role;
+        document.getElementById('loginCard').style.display = 'none';
+        document.getElementById('mgmtWrap').style.display = 'block';
+        document.getElementById('loggedInBadge').innerText = `👤 ${sessionName} (${sessionRole})`;
+        document.getElementById('myNameLabel').innerText = sessionName;
+        // Show Add tab only for ADMIN or env fallback
+        if (sessionRole !== 'ADMIN' && sessionRole !== 'Staff') {
+          document.getElementById('addTabBtn').style.display = 'none';
+          document.getElementById('addAdminNote').style.display = 'block';
+        }
+        fetchStaffList();
+      } else {
+        document.getElementById('loginError').innerText = '❌ Incorrect PIN. Try again.';
+        enteredPin = '';
+        updateDots();
+        // Shake animation
+        const card = document.getElementById('loginCard');
+        card.style.animation = 'shake 0.4s';
+        setTimeout(() => card.style.animation = '', 400);
+      }
+    } catch { document.getElementById('loginError').innerText = '⚠️ Cannot connect to server.'; }
+  }
+
+  function logout() {
+    sessionPin = ''; sessionName = ''; sessionRole = ''; enteredPin = '';
+    updateDots();
+    document.getElementById('loginCard').style.display = 'flex';
+    document.getElementById('mgmtWrap').style.display = 'none';
+    document.getElementById('loginError').innerText = '';
+  }
+
+  // ---- Tabs ----
+  function switchTab(name, btn) {
+    document.querySelectorAll('.pane').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+    document.getElementById('pane-'+name).classList.add('active');
+    btn.classList.add('active');
+    if (name === 'team') fetchStaffList();
+  }
+
+  // ---- Feedback banner ----
+  function showFeedback(msg, ok=true) {
+    const el = document.getElementById('feedback');
+    el.style.display = 'block';
+    el.style.background = ok ? 'rgba(16,185,129,0.15)' : 'rgba(239,68,68,0.15)';
+    el.style.color = ok ? '#6ee7b7' : '#fca5a5';
+    el.style.border = `1px solid ${ok ? '#10b981' : '#ef4444'}`;
+    el.innerText = msg;
+    setTimeout(() => { el.style.display = 'none'; }, 5000);
+  }
+
+  // ---- Staff list ----
+  async function fetchStaffList() {
+    try {
+      const res = await fetch('/api/v1/staff/list', { headers: {'X-Staff-PIN': sessionPin} });
+      const list = await res.json();
+      const tbody = document.getElementById('staffTable');
+      document.getElementById('staffCount').innerText = `${list.filter(s=>s.active).length} active`;
+      if (!list.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:20px;">No staff accounts yet. Add your first staff member above.</td></tr>';
+        return;
+      }
+      tbody.innerHTML = list.map(s => `
+        <tr>
+          <td>${s.id}</td>
+          <td><strong>${s.name}</strong></td>
+          <td><span class="role-badge role-${s.role}">${s.role}</span></td>
+          <td>${s.active ? '<span class="active-dot"></span> Active' : '<span class="inactive-dot"></span> Inactive'}</td>
+          <td style="color:var(--muted);font-size:12px;">${(s.created_at||'').split('T')[0] || s.created_at || '—'}</td>
+          <td>${s.active && sessionRole === 'ADMIN' || sessionRole === 'Staff' ? `<button class="btn btn-danger btn-sm" onclick="deactivateStaff(${s.id},'${s.name}')">Deactivate</button>` : '—'}</td>
+        </tr>
+      `).join('');
+    } catch(err) { console.error(err); }
+  }
+
+  // ---- Add staff ----
+  async function addStaff() {
+    const name = document.getElementById('newName').value.trim();
+    const role = document.getElementById('newRole').value;
+    const pin = document.getElementById('newPin').value;
+    const confirm = document.getElementById('newPinConfirm').value;
+
+    if (!name) { showFeedback('Please enter the staff member\'s name.', false); return; }
+    if (!pin || pin.length < 4) { showFeedback('PIN must be at least 4 characters.', false); return; }
+    if (pin !== confirm) { showFeedback('PINs do not match.', false); return; }
+
+    try {
+      const res = await fetch('/api/v1/staff/add', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json', 'X-Staff-PIN': sessionPin},
+        body: JSON.stringify({name, role, pin})
+      });
+      const result = await res.json();
+      if (result.status === 'CREATED') {
+        showFeedback(`✅ Staff account created for ${name} (${role}).`, true);
+        document.getElementById('newName').value = '';
+        document.getElementById('newPin').value = '';
+        document.getElementById('newPinConfirm').value = '';
+        document.getElementById('newPinStrength').innerText = '';
+        switchTab('team', document.querySelector('.tab.active'));
+        fetchStaffList();
+      } else {
+        showFeedback(result.error || 'Failed to create account.', false);
+      }
+    } catch { showFeedback('Network error.', false); }
+  }
+
+  // ---- Change PIN ----
+  async function changePin() {
+    const cur = document.getElementById('curPin').value;
+    const nw = document.getElementById('chgPin').value;
+    const cnf = document.getElementById('chgPinConfirm').value;
+
+    if (!cur) { showFeedback('Enter your current PIN.', false); return; }
+    if (!nw || nw.length < 4) { showFeedback('New PIN must be at least 4 characters.', false); return; }
+    if (nw !== cnf) { showFeedback('New PINs do not match.', false); return; }
+
+    try {
+      const res = await fetch('/api/v1/staff/change-pin', {
+        method: 'POST',
+        headers: {'Content-Type':'application/json', 'X-Staff-PIN': cur},
+        body: JSON.stringify({current_pin: cur, new_pin: nw})
+      });
+      const result = await res.json();
+      if (result.status === 'UPDATED') {
+        showFeedback('✅ PIN changed successfully. Please log in again with your new PIN.', true);
+        sessionPin = nw;
+        ['curPin','chgPin','chgPinConfirm'].forEach(id => document.getElementById(id).value = '');
+        document.getElementById('chgPinStrength').innerText = '';
+      } else {
+        showFeedback(result.error || 'Failed to change PIN.', false);
+      }
+    } catch { showFeedback('Network error.', false); }
+  }
+
+  // ---- Deactivate ----
+  async function deactivateStaff(id, name) {
+    if (!confirm(`Deactivate ${name}'s account? They will no longer be able to log in.`)) return;
+    try {
+      const res = await fetch('/api/v1/staff/deactivate', {
+        method:'POST',
+        headers:{'Content-Type':'application/json','X-Staff-PIN': sessionPin},
+        body: JSON.stringify({staff_id: id})
+      });
+      const result = await res.json();
+      if (result.status === 'DEACTIVATED') {
+        showFeedback(`${name}'s account has been deactivated.`, true);
+        fetchStaffList();
+      } else {
+        showFeedback(result.error || 'Failed to deactivate.', false);
+      }
+    } catch { showFeedback('Network error.', false); }
+  }
+
+  // ---- PIN strength ----
+  function checkPinStrength(pin, elId) {
+    const el = document.getElementById(elId);
+    if (!pin) { el.innerText=''; return; }
+    if (pin.length < 4) { el.className='pin-strength weak'; el.innerText='Too short (min 4 characters)'; }
+    else if (pin.length < 6) { el.className='pin-strength ok'; el.innerText='Acceptable — consider using 6+ characters'; }
+    else if (/^(.)\1+$/.test(pin)) { el.className='pin-strength weak'; el.innerText='Too simple — avoid repeating the same digit'; }
+    else { el.className='pin-strength strong'; el.innerText='✅ Strong PIN'; }
+  }
+
+  // Add shake keyframe
+  const style = document.createElement('style');
+  style.innerText = '@keyframes shake{0%,100%{transform:translateX(0)}20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}';
+  document.head.appendChild(style);
+</script>
+</body>
+</html>
