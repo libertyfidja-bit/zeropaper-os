@@ -180,7 +180,66 @@
 </div>
 
 <script>
-  // --- Tab switching ---
+  // ── Robust fetch with timeout + retry ──────────────────────────────────────
+  // Render free tier cold-starts take up to 50s. We retry up to 3 times with
+  // a 20s timeout each, and show a "server waking up" message during the wait.
+  async function robustFetch(url, options = {}, timeoutMs = 20000, retries = 3) {
+    for (let attempt = 1; attempt <= retries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const res = await fetch(url, { ...options, signal: controller.signal });
+        clearTimeout(timer);
+        return res;
+      } catch (err) {
+        clearTimeout(timer);
+        if (attempt === retries) throw err;
+        // Show wake-up message on first timeout
+        if (attempt === 1) showServerStatus('waking');
+        await new Promise(r => setTimeout(r, 1500));
+      }
+    }
+  }
+
+  // ── Server status bar ──────────────────────────────────────────────────────
+  let serverOnline = null;
+  function showServerStatus(state) {
+    let bar = document.getElementById('serverStatusBar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'serverStatusBar';
+      bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:999;padding:10px 20px;font-size:13px;font-weight:700;text-align:center;transition:all 0.3s;';
+      document.body.prepend(bar);
+    }
+    if (state === 'online') {
+      bar.style.background = 'rgba(16,185,129,0.9)';
+      bar.style.color = '#052e16';
+      bar.innerText = '✅ Hospital server connected';
+      setTimeout(() => { bar.style.opacity='0'; setTimeout(()=>bar.remove(),400); }, 2500);
+    } else if (state === 'waking') {
+      bar.style.background = 'rgba(245,158,11,0.9)';
+      bar.style.color = '#1a1a1a';
+      bar.style.opacity = '1';
+      bar.innerText = '⏳ Server is starting up — please wait a moment...';
+    } else {
+      bar.style.background = 'rgba(239,68,68,0.9)';
+      bar.style.color = 'white';
+      bar.style.opacity = '1';
+      bar.innerText = '❌ Server offline — check your Render deployment or network.';
+    }
+  }
+
+  async function checkServerHealth() {
+    try {
+      const res = await robustFetch('/api/v1/ping', {}, 25000, 2);
+      if (res.ok) {
+        if (serverOnline !== true) { showServerStatus('online'); serverOnline = true; }
+        fetchDashboard();
+      }
+    } catch { showServerStatus('offline'); serverOnline = false; }
+  }
+
+  // ── Tab switching ──────────────────────────────────────────────────────────
   function switchTab(name, btn) {
     document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
@@ -188,7 +247,7 @@
     btn.classList.add('active');
   }
 
-  // --- Banner ---
+  // ── Banner ─────────────────────────────────────────────────────────────────
   function showBanner(msg, ok=true) {
     const b = document.getElementById('feedbackBanner');
     b.style.display = 'block';
@@ -196,10 +255,10 @@
     b.style.color = ok ? '#6ee7b7' : '#fca5a5';
     b.style.border = `1px solid ${ok ? '#10b981' : '#ef4444'}`;
     b.innerText = msg;
-    setTimeout(() => { b.style.display = 'none'; }, 5000);
+    if (ok) setTimeout(() => { b.style.display = 'none'; }, 5000);
   }
 
-  // --- OCR handler (client-side simulation; server-side OCR can be wired here) ---
+  // ── OCR handler ────────────────────────────────────────────────────────────
   function handleOcrUpload(input) {
     const file = input.files[0];
     if (!file) return;
@@ -208,17 +267,16 @@
       const img = document.getElementById('ocrPreview');
       img.src = e.target.result;
       img.style.display = 'block';
-      // Simulate OCR extraction — in production wire to /api/v1/ocr endpoint
       document.getElementById('ocrResult').style.display = 'block';
       document.getElementById('ocrName').value = '';
       document.getElementById('ocrIdNum').value = '';
       document.getElementById('ocrSubmitBtn').style.display = 'block';
-      showBanner('📷 ID image loaded. Please verify or fill in the extracted fields, then register.', true);
+      showBanner('📷 ID image loaded. Verify the fields below then register.', true);
     };
     reader.readAsDataURL(file);
   }
 
-  // --- Universal check-in submit ---
+  // ── Universal check-in submit ──────────────────────────────────────────────
   async function submitCheckin(method) {
     let name='', identifier='', dept='';
     if (method === 'RECEPTION_MANUAL') {
@@ -234,18 +292,27 @@
       identifier = document.getElementById('ocrIdNum').value.trim();
       dept = document.getElementById('ocrDept').value;
     }
-    if (!name || !identifier) { showBanner('❌ Please fill in both patient name and identifier.', false); return; }
+    if (!name || !identifier) {
+      showBanner('❌ Please fill in both patient name and identifier.', false);
+      return;
+    }
+
+    // Disable button to prevent double-submit
+    const btn = document.querySelector(`#tab-${method==='RECEPTION_MANUAL'?'manual':method==='NFC_CARD'?'nfc':'ocr'} .btn`);
+    if (btn) { btn.disabled = true; btn.innerText = '⏳ Registering...'; }
+    showBanner('⏳ Registering patient — please wait...', true);
 
     try {
-      const res = await fetch('/api/v1/checkin', {
+      const res = await robustFetch('/api/v1/checkin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ full_name: name, identifier, department: dept, method })
-      });
+      }, 25000, 3);
+
       const result = await res.json();
+
       if (res.ok && result.status === 'SUCCESS') {
         showBanner(`✅ Ticket ${result.ticket_number} issued for ${result.full_name}`, true);
-        // Clear fields
         ['manualName','manualId','nfcName','nfcId','ocrName','ocrIdNum'].forEach(id => {
           const el = document.getElementById(id); if(el) el.value = '';
         });
@@ -255,60 +322,60 @@
         fetchDashboard();
       } else if (res.status === 409) {
         showBanner(`⚠️ ${result.error}`, false);
+      } else if (res.status === 402) {
+        showBanner(`🔑 License issue: ${result.error}`, false);
       } else {
-        showBanner(`❌ ${result.error || 'Check-in failed. Check server status.'}`, false);
+        showBanner(`❌ ${result.error || 'Check-in failed — try again.'}`, false);
       }
     } catch(err) {
-      showBanner('❌ Network error — cannot reach hospital server.', false);
+      showBanner('❌ Server is not responding. Check your internet connection or wait for it to wake up.', false);
+      showServerStatus('offline');
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerText = btn.dataset.label || 'Generate Ticket & Add to Queue'; }
     }
   }
 
-  // --- Dashboard queue ---
+  // ── Dashboard ──────────────────────────────────────────────────────────────
   async function fetchDashboard() {
     try {
-      const res = await fetch('/api/v1/dashboard');
+      const res = await robustFetch('/api/v1/dashboard', {}, 15000, 2);
       const data = await res.json();
-      // Metrics
       document.getElementById('mTotal').innerText = data.metrics.total_visits || 0;
       document.getElementById('mWaiting').innerText = (data.queue||[]).filter(r=>r.status==='WAITING').length;
       document.getElementById('mServed').innerText = data.metrics.served_today || 0;
       document.getElementById('mSheets').innerText = data.metrics.sheets_saved || 0;
-      // Queue table
       const tbody = document.getElementById('queueTable');
-      const rows = (data.queue || []);
+      const rows = data.queue || [];
       if (!rows.length) {
         tbody.innerHTML = '<tr><td colspan="5" style="color:var(--muted);text-align:center;padding:20px;">No patients in queue today.</td></tr>';
         return;
       }
       tbody.innerHTML = rows.map(r => {
-        const statusBadge = {
-          'WAITING': 'badge-waiting', 'IN_CONSULTATION': 'badge-inconsu',
-          'SERVED': 'badge-served'
-        }[r.status] || 'badge-waiting';
-        const payBadge = r.payment_status === 'PAID' ? 'badge-paid' : 'badge-waiting';
+        const sb = {'WAITING':'badge-waiting','IN_CONSULTATION':'badge-inconsu','SERVED':'badge-served'}[r.status]||'badge-waiting';
+        const pb = r.payment_status==='PAID' ? 'badge-paid' : 'badge-waiting';
         return `<tr>
           <td><strong style="color:var(--accent);">${r.ticket_number}</strong></td>
           <td>${r.full_name}</td>
           <td style="font-size:12px;">${r.department}</td>
-          <td><span class="badge ${payBadge}">${r.payment_status}</span></td>
-          <td><span class="badge ${statusBadge}">${r.status}</span></td>
+          <td><span class="badge ${pb}">${r.payment_status}</span></td>
+          <td><span class="badge ${sb}">${r.status}</span></td>
         </tr>`;
       }).join('');
     } catch(err) { console.error('Dashboard error:', err); }
   }
 
-  // --- Call next ---
+  // ── Call next ──────────────────────────────────────────────────────────────
   async function callNextPatient() {
     const pin = prompt('Enter Staff PIN to call next patient:');
     if (!pin) return;
     try {
-      const res = await fetch('/api/v1/queue/call-next', {
+      const res = await robustFetch('/api/v1/queue/call-next', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Staff-PIN': pin }
-      });
+      }, 15000, 2);
       const result = await res.json();
       if (result.status === 'CALLED') {
-        alert(`📢 Now Calling: ${result.ticket} — ${result.full_name || ''}\n${result.department || ''}`);
+        alert(`📢 Now Calling: ${result.ticket} — ${result.full_name||''}\n${result.department||''}`);
         fetchDashboard();
       } else if (result.status === 'AWAITING_PAYMENT') {
         alert(`⚠️ ${result.message}`);
@@ -317,11 +384,12 @@
       } else {
         alert(result.error || 'Invalid PIN or unknown error.');
       }
-    } catch(err) { alert('Network error.'); }
+    } catch { alert('Network error — server may be starting up. Try again in a moment.'); }
   }
 
-  fetchDashboard();
-  setInterval(fetchDashboard, 5000);
+  // ── Boot ───────────────────────────────────────────────────────────────────
+  checkServerHealth();
+  setInterval(fetchDashboard, 6000);
 </script>
 </body>
 </html>

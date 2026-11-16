@@ -164,6 +164,16 @@
 </div>
 
 <script>
+  // Robust fetch with cold-start retry
+  async function robustFetch(url, options={}, timeoutMs=20000, retries=3) {
+    for (let attempt=1; attempt<=retries; attempt++) {
+      const ctrl = new AbortController();
+      const t = setTimeout(()=>ctrl.abort(), timeoutMs);
+      try { const r = await fetch(url,{...options,signal:ctrl.signal}); clearTimeout(t); return r; }
+      catch(e) { clearTimeout(t); if(attempt===retries) throw e; await new Promise(r=>setTimeout(r,1500)); }
+    }
+  }
+
   // ---- Page tab switching ----
   function switchPage(name, btn) {
     document.querySelectorAll('.page-view').forEach(v => v.classList.remove('active'));
@@ -188,7 +198,7 @@
   // ---- NURSE ----
   async function fetchNursePatients() {
     try {
-      const res = await fetch('/api/v1/dashboard');
+      const res = await robustFetch('/api/v1/dashboard');
       const data = await res.json();
       const waiting = (data.queue || []).filter(r => r.status === 'WAITING');
       const list = document.getElementById('nursePatientList');
@@ -234,7 +244,7 @@
     const notes = document.getElementById('vNotes').value.trim();
 
     try {
-      const res = await fetch('/api/v1/clinical/save', {
+      const res = await robustFetch('/api/v1/clinical/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Staff-PIN': pin },
         body: JSON.stringify({
@@ -260,7 +270,7 @@
   // ---- DOCTOR ----
   async function fetchDoctorPatients() {
     try {
-      const res = await fetch('/api/v1/clinical/waiting-tickets');
+      const res = await robustFetch('/api/v1/clinical/waiting-tickets');
       const tickets = await res.json();
       const list = document.getElementById('doctorPatientList');
       if (!tickets.length) {
@@ -302,7 +312,7 @@
     if (!pin) { showBanner('Enter your Staff PIN.', false); return; }
 
     try {
-      const res = await fetch('/api/v1/clinical/save', {
+      const res = await robustFetch('/api/v1/clinical/save', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Staff-PIN': pin },
         body: JSON.stringify({ ticket_number: ticket, diagnosis: diag, prescription: rx, lab_notes: lab })
@@ -323,7 +333,7 @@
   // ---- PHARMACY ----
   async function fetchPharmacyQueue() {
     try {
-      const res = await fetch('/api/v1/pharmacy/pending');
+      const res = await robustFetch('/api/v1/pharmacy/pending');
       const records = await res.json();
       const container = document.getElementById('pharmacyQueueList');
       if (!records.length) {
@@ -351,7 +361,7 @@
     if (!pin) { showBanner('Enter your Staff PIN to dispense.', false); return; }
 
     try {
-      const res = await fetch('/api/v1/pharmacy/dispense', {
+      const res = await robustFetch('/api/v1/pharmacy/dispense', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Staff-PIN': pin },
         body: JSON.stringify({ record_id: recordId })

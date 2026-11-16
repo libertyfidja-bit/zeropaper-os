@@ -287,6 +287,11 @@ scheduler.start()
 def index():
     return render_template("index.html")
 
+@app.route("/api/v1/ping")
+def ping():
+    """Lightweight health check — always responds instantly. Used by frontend to detect cold starts."""
+    return jsonify({"status": "OK", "ts": datetime.now().isoformat()})
+
 @app.route("/staff")
 def staff_page():
     return render_template("staff.html")

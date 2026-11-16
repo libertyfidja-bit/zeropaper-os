@@ -203,6 +203,16 @@
 </div>
 
 <script>
+  // Robust fetch with cold-start retry
+  async function robustFetch(url, options={}, timeoutMs=20000, retries=3) {
+    for (let attempt=1; attempt<=retries; attempt++) {
+      const ctrl = new AbortController();
+      const t = setTimeout(()=>ctrl.abort(), timeoutMs);
+      try { const r = await fetch(url,{...options,signal:ctrl.signal}); clearTimeout(t); return r; }
+      catch(e) { clearTimeout(t); if(attempt===retries) throw e; await new Promise(r=>setTimeout(r,1500)); }
+    }
+  }
+
   let kioskData = { language:'EN', department:'', identifier:'', full_name:'' };
   let nidaResult = null;
   let lookupTimer = null;
@@ -281,7 +291,7 @@
     const manualArea = document.getElementById('manualNameArea');
 
     try {
-      const res = await fetch('/api/v1/nida/lookup', {
+      const res = await robustFetch('/api/v1/nida/lookup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ national_id: id })
@@ -388,7 +398,7 @@
     if (btn) { btn.disabled = true; btn.innerText = '⏳ Generating ticket...'; }
 
     try {
-      const res = await fetch('/api/v1/checkin', {
+      const res = await robustFetch('/api/v1/checkin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -411,7 +421,7 @@
         showError(result.error || 'Check-in failed. Please see the reception desk.');
       }
     } catch (err) {
-      showError('Cannot connect to hospital server. Please approach the reception desk.');
+      showError('Server is starting up — please wait 30 seconds and try again, or approach the reception desk.');
     } finally {
       if (btn) { btn.disabled = false; btn.innerText = '✅ Confirm & Generate Queue Ticket'; }
     }

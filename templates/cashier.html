@@ -83,11 +83,21 @@
 </div>
 
 <script>
+  // Robust fetch with cold-start retry
+  async function robustFetch(url, options={}, timeoutMs=20000, retries=3) {
+    for (let attempt=1; attempt<=retries; attempt++) {
+      const ctrl = new AbortController();
+      const t = setTimeout(()=>ctrl.abort(), timeoutMs);
+      try { const r = await fetch(url,{...options,signal:ctrl.signal}); clearTimeout(t); return r; }
+      catch(e) { clearTimeout(t); if(attempt===retries) throw e; await new Promise(r=>setTimeout(r,1500)); }
+    }
+  }
+
   let activeTicket = null;
 
   async function fetchPendingPayments() {
     try {
-      const res = await fetch('/api/v1/cashier/pending');
+      const res = await robustFetch('/api/v1/cashier/pending');
       const list = await res.json();
       const tbody = document.getElementById('pendingTable');
       const pending = list.filter(r => r.payment_status !== 'PAID');
@@ -126,7 +136,7 @@
     }
 
     try {
-      const res = await fetch(`/api/v1/cashier/lookup/${ticketNo}`);
+      const res = await robustFetch(`/api/v1/cashier/lookup/${ticketNo}`);
       const data = await res.json();
 
       if (data.status === 'FOUND') {
@@ -162,7 +172,7 @@
     btn.innerText = 'Processing...';
 
     try {
-      const res = await fetch('/api/v1/cashier/pay', {
+      const res = await robustFetch('/api/v1/cashier/pay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Staff-PIN': pin },
         body: JSON.stringify({ ticket_number: activeTicket.ticket_number })
