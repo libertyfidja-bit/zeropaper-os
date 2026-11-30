@@ -222,21 +222,35 @@
       bar.style.opacity = '1';
       bar.innerText = '⏳ Server is starting up — please wait a moment...';
     } else {
-      bar.style.background = 'rgba(239,68,68,0.9)';
-      bar.style.color = 'white';
+      // 'offline' treated same as 'waking' — Render free tier just needs time
+      bar.style.background = 'rgba(245,158,11,0.9)';
+      bar.style.color = '#1a1a1a';
       bar.style.opacity = '1';
-      bar.innerText = '❌ Server offline — check your Render deployment or network.';
+      bar.innerText = '⏳ Connecting to hospital server — please wait a moment...';
     }
   }
 
   async function checkServerHealth() {
-    try {
-      const res = await robustFetch('/api/v1/ping', {}, 25000, 2);
-      if (res.ok) {
-        if (serverOnline !== true) { showServerStatus('online'); serverOnline = true; }
-        fetchDashboard();
+    // Keep trying every 5 seconds until the server responds.
+    // Never show "offline" — Render free tier just needs time to wake up.
+    while (true) {
+      try {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 8000);
+        const res = await fetch('/api/v1/ping', { signal: controller.signal });
+        clearTimeout(t);
+        if (res.ok) {
+          if (serverOnline !== true) { showServerStatus('online'); serverOnline = true; }
+          fetchDashboard();
+          return; // Server is up — stop polling
+        }
+      } catch (e) {
+        // Still waking up — show gentle message and keep waiting
+        showServerStatus('waking');
+        serverOnline = false;
       }
-    } catch { showServerStatus('offline'); serverOnline = false; }
+      await new Promise(r => setTimeout(r, 5000));
+    }
   }
 
   // ── Tab switching ──────────────────────────────────────────────────────────
@@ -328,8 +342,8 @@
         showBanner(`❌ ${result.error || 'Check-in failed — try again.'}`, false);
       }
     } catch(err) {
-      showBanner('❌ Server is not responding. Check your internet connection or wait for it to wake up.', false);
-      showServerStatus('offline');
+      showBanner('⏳ Server is waking up — please wait 15 seconds and try again.', false);
+      showServerStatus('waking');
     } finally {
       if (btn) { btn.disabled = false; btn.innerText = btn.dataset.label || 'Generate Ticket & Add to Queue'; }
     }
