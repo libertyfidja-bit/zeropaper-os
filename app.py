@@ -419,7 +419,6 @@ def staff_deactivate():
     return jsonify({"status": "DEACTIVATED"})
 
 @app.route("/api/v1/checkin", methods=["POST"])
-@require_valid_license
 def unified_checkin():
     data = request.json or {}
     method = data.get("method", "TOUCH_KIOSK")
@@ -471,7 +470,6 @@ def unified_checkin():
     })
 
 @app.route("/api/v1/patient/lookup/<identifier>", methods=["GET"])
-@require_valid_license
 def patient_lookup(identifier):
     """Looks up patient name and category from previous visits in the database."""
     with get_db() as conn:
@@ -571,7 +569,6 @@ def nida_lookup():
 
 
 @app.route("/api/v1/kiosk/checkin", methods=["POST"])
-@require_valid_license
 def kiosk_manual_checkin():
     """Validates or registers manual National ID / Insurance entry at the public Touch Kiosk."""
     data = request.json or {}
