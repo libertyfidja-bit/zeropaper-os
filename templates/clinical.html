@@ -264,7 +264,7 @@
       } else {
         showBanner(result.error || result.message || 'Failed to save vitals.', false);
       }
-    } catch { showBanner('Network error.', false); }
+    } catch { showBanner('⏳ Server is starting up — please wait and try again.', false); }
   }
 
   // ---- DOCTOR ----
@@ -327,7 +327,7 @@
       } else {
         showBanner(result.error || result.message || 'Failed to save prescription.', false);
       }
-    } catch { showBanner('Network error.', false); }
+    } catch { showBanner('⏳ Server is starting up — please wait and try again.', false); }
   }
 
   // ---- PHARMACY ----
@@ -373,7 +373,7 @@
       } else {
         showBanner(result.error || 'Failed to dispense. Check PIN.', false);
       }
-    } catch { showBanner('Network error.', false); }
+    } catch { showBanner('⏳ Server is starting up — please wait and try again.', false); }
   }
 
   // Initial load
