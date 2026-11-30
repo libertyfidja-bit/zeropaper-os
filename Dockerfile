@@ -25,9 +25,10 @@ USER hospital
 EXPOSE 5000
 
 # Healthcheck so Docker automatically verifies the hospital server is responsive
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/v1/dashboard')" || exit 1
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=5 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/v1/ping')" || exit 1
 
 # Use 1 worker + 8 threads so APScheduler runs a single clean backup watchdog loop
+# timeout=120 gives Render free tier enough time to wake up on cold starts
 ENTRYPOINT ["gunicorn"]
-CMD ["--bind=0.0.0.0:5000", "--workers=1", "--threads=8", "--timeout=60", "app:app"]
+CMD ["--bind=0.0.0.0:5000", "--workers=1", "--threads=8", "--timeout=120", "--keep-alive=5", "app:app"]
