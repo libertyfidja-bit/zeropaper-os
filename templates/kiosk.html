@@ -421,7 +421,7 @@
         showError(result.error || 'Check-in failed. Please see the reception desk.');
       }
     } catch (err) {
-      showError('Server is starting up — please wait 30 seconds and try again, or approach the reception desk.');
+      showError('⏳ Hospital server is starting up. Please wait 15 seconds and tap again, or approach the reception desk.');
     } finally {
       if (btn) { btn.disabled = false; btn.innerText = '✅ Confirm & Generate Queue Ticket'; }
     }
