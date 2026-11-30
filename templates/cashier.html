@@ -159,7 +159,7 @@
         pinArea.style.display = 'none';
         activeTicket = null;
       }
-    } catch { box.innerHTML = '<p style="color:var(--danger);">Network error — cannot reach server.</p>'; }
+    } catch { box.innerHTML = '<p style="color:var(--danger);">⏳ Server is starting up — please wait and refresh.</p>'; }
   }
 
   async function confirmPayment() {
@@ -190,7 +190,7 @@
       } else {
         showFeedback(result.error || 'Payment failed — check PIN and try again.', false);
       }
-    } catch { showFeedback('Network error.', false); }
+    } catch { showFeedback('⏳ Server is starting up — please wait and try again.', false); }
     finally { btn.disabled = false; btn.innerText = '✅ Confirm Payment & Clear for Doctor'; }
   }
 
